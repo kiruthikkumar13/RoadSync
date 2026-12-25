@@ -254,54 +254,85 @@ export class LiveRoadDetector {
     const anchorIsGreen = anchorG > anchorR + 12 && anchorG > anchorB + 10 && anchorSat > 0.24;
     const anchorIsBlue = anchorB > anchorR + 18 && anchorB > anchorG + 10 && anchorSat > 0.22;
 
-    // ---------- STAGE 1: ROAD vs NON-ROAD GATE ----------
-    let isRoad = true;
-    let nonRoadReason: string | null = null;
-    let rawRoadType: RoadType = 'tar_road';
-    let roadConf = 0.72;
+    // ---------- STAGE 1: FAIL-CLOSED ROAD vs NON-ROAD GATE ----------
+    let isRoad = false;
+    let nonRoadReason: string | null = 'No outdoor road surface verified yet.';
+    let rawRoadType: RoadType = 'not_road';
+    let roadConf = 0.78;
 
-    if (roiStdL < 9.5 && edgeDensity < 0.03) {
-      isRoad = false;
-      nonRoadReason = 'Blank or uniform surface detected (wall, desk, or covered lens).';
-    } else if (roiMeanL < 24 || roiMeanL > 228) {
-      isRoad = false;
-      nonRoadReason = 'Scene too dark or washed out to verify a road surface.';
-    } else if (anchorIsBlue || (skyTopRatio > 0.85 && roiMeanL > 185 && asphaltRatio < 0.25)) {
-      isRoad = false;
-      nonRoadReason = 'Camera appears tilted upward at sky — point forward at the road.';
-    } else if (greenRatio > 0.56 && asphaltRatio < 0.2 && earthRatio < 0.22) {
-      isRoad = false;
-      nonRoadReason = 'Dense vegetation/grass fills the frame — no carriageway visible.';
-    } else if (anchorIsGreen && asphaltRatio < 0.24 && earthRatio < 0.18) {
-      isRoad = false;
-      nonRoadReason = 'No drivable surface detected ahead of the mount.';
-    } else if (skinRatio > 0.38 && asphaltRatio < 0.22) {
-      isRoad = false;
-      nonRoadReason = 'Non-road foreground object obstructing camera view.';
-    } else if (asphaltRatio + earthRatio < 0.28 && greenRatio < 0.32 && anchorStdL < 8) {
-      isRoad = false;
-      nonRoadReason = 'Indoor or non-road background detected.';
-    }
+    const topOutdoorSkyOrHorizon = skyTopRatio > 0.08 && skyTopRatio < 0.85;
+    const outdoorTextureRich = roiStdL >= 18 && edgeDensity >= 0.045;
+    const uniformIndoorWallOrFloor = roiStdL < 16 || edgeDensity < 0.04;
 
-    // ---------- STAGE 2: MULTI-ROAD TYPE CLASSIFICATION ----------
-    if (!isRoad) {
-      rawRoadType = 'not_road';
-      roadConf = 0.85;
-    } else if (asphaltRatio >= 0.42 && stripeRatio >= 0.008 && greenRatio < 0.26 && anchorSat < 0.18) {
+    if (uniformIndoorWallOrFloor) {
+      isRoad = false;
+      nonRoadReason = 'Surface looks too smooth or uniform (wall, tile floor, desk, or lens covered).';
+    } else if (roiMeanL < 28 || roiMeanL > 220) {
+      isRoad = false;
+      nonRoadReason = 'Scene is too dark or washed out to verify a road.';
+    } else if (anchorIsBlue || (skyTopRatio > 0.85 && roiMeanL > 180 && asphaltRatio < 0.3)) {
+      isRoad = false;
+      nonRoadReason = 'Camera is pointed at sky — tilt forward toward the road.';
+    } else if (greenRatio > 0.5 && asphaltRatio < 0.25 && earthRatio < 0.25) {
+      isRoad = false;
+      nonRoadReason = 'Dense vegetation fills the view — no road visible.';
+    } else if (anchorIsGreen && asphaltRatio < 0.28 && earthRatio < 0.2) {
+      isRoad = false;
+      nonRoadReason = 'No drivable road surface directly ahead.';
+    } else if (skinRatio > 0.3 && asphaltRatio < 0.28) {
+      isRoad = false;
+      nonRoadReason = 'Foreground object or person obstructing camera view.';
+    } else if (
+      outdoorTextureRich &&
+      asphaltRatio >= 0.44 &&
+      stripeRatio >= 0.01 &&
+      greenRatio < 0.26 &&
+      anchorSat < 0.16 &&
+      (topOutdoorSkyOrHorizon || anchorStdL >= 10)
+    ) {
+      // ---------- STAGE 2: STRICT ROAD TYPE CLASSIFICATION ----------
+      isRoad = true;
+      nonRoadReason = null;
       rawRoadType = 'highway';
-      roadConf = Math.min(0.96, 0.72 + stripeRatio * 10 + asphaltRatio * 0.18);
-    } else if (asphaltRatio >= 0.34 && anchorSat < 0.22) {
+      roadConf = Math.min(0.92, 0.72 + stripeRatio * 8 + asphaltRatio * 0.15);
+    } else if (
+      outdoorTextureRich &&
+      asphaltRatio >= 0.42 &&
+      anchorSat < 0.18 &&
+      anchorStdL >= 12 &&
+      edgeDensity >= 0.05 &&
+      edgeDensity <= 0.28
+    ) {
+      isRoad = true;
+      nonRoadReason = null;
       rawRoadType = 'tar_road';
-      roadConf = Math.min(0.94, 0.65 + asphaltRatio * 0.32);
-    } else if (earthRatio >= 0.25 && edgeDensity < 0.22) {
+      roadConf = Math.min(0.88, 0.66 + asphaltRatio * 0.24);
+    } else if (
+      outdoorTextureRich &&
+      earthRatio >= 0.32 &&
+      edgeDensity < 0.24 &&
+      anchorStdL >= 11
+    ) {
+      isRoad = true;
+      nonRoadReason = null;
       rawRoadType = 'mud_road';
-      roadConf = Math.min(0.92, 0.62 + earthRatio * 0.42);
-    } else if (earthRatio + greenRatio >= 0.32 || (edgeDensity >= 0.2 && asphaltRatio < 0.35)) {
+      roadConf = Math.min(0.88, 0.64 + earthRatio * 0.34);
+    } else if (
+      outdoorTextureRich &&
+      earthRatio >= 0.22 &&
+      greenRatio >= 0.14 &&
+      edgeDensity >= 0.12
+    ) {
+      isRoad = true;
+      nonRoadReason = null;
       rawRoadType = 'off_road';
-      roadConf = Math.min(0.9, 0.6 + Math.min(0.28, (edgeDensity + earthRatio) * 0.35));
+      roadConf = Math.min(0.85, 0.6 + Math.min(0.24, (edgeDensity + earthRatio) * 0.28));
     } else {
-      rawRoadType = 'tar_road';
-      roadConf = 0.62;
+      // Fail closed! Unknown indoor rooms, furniture, tiles, hallways stay NOT A ROAD.
+      isRoad = false;
+      rawRoadType = 'not_road';
+      nonRoadReason = 'Scene does not clearly match an outdoor road.';
+      roadConf = 0.8;
     }
 
     // Temporal majority smoothing over last 7 frames (prevents flickering)

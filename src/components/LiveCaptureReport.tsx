@@ -282,6 +282,18 @@ export function LiveCaptureReport({
         </div>
       )}
 
+      {(summary.primaryRoadType === 'not_road' || summary.roadFrames === 0) && (
+        <div className="flex items-start gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5 text-amber-600" />
+          <div>
+            <p className="font-semibold">Road Not Detected in This Capture</p>
+            <p className="text-xs text-amber-800 mt-0.5">
+              No outdoor road surface was verified during this recording (for example, indoor room, wall, ceiling, or covered camera). Defect detection remained paused to prevent false pothole or waterlogging counts.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Road Classification & Geometry Strip */}
       <section className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 rounded-lg border border-slate-200 bg-white">
         <div className="p-5">

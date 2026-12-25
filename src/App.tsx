@@ -1,7 +1,10 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './lib/auth';
+import { AuthModal } from './components/AuthModal';
 import { Layout } from './components/Layout';
+import { HomePage } from './pages/HomePage';
+import { ScanPage } from './pages/ScanPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { SurveyStudioPage } from './pages/SurveyStudioPage';
 import { MapPage } from './pages/MapPage';
@@ -14,18 +17,68 @@ export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
-        <Layout>
-          <Routes>
-            <Route path="/" element={<OverviewPage />} />
-            <Route path="/surveys/new" element={<SurveyStudioPage />} />
-            <Route path="/map" element={<MapPage />} />
-            <Route path="/inventory" element={<InventoryPage />} />
-            <Route path="/defects" element={<DefectsPage />} />
-            <Route path="/assets" element={<AssetsPage />} />
-            <Route path="/exports" element={<ExportsPage />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </Layout>
+        <Routes>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/scan" element={<ScanPage />} />
+          <Route
+            path="/overview"
+            element={
+              <Layout>
+                <OverviewPage />
+              </Layout>
+            }
+          />
+          <Route
+            path="/surveys/new"
+            element={
+              <Layout>
+                <SurveyStudioPage />
+              </Layout>
+            }
+          />
+          <Route
+            path="/map"
+            element={
+              <Layout>
+                <MapPage />
+              </Layout>
+            }
+          />
+          <Route
+            path="/inventory"
+            element={
+              <Layout>
+                <InventoryPage />
+              </Layout>
+            }
+          />
+          <Route
+            path="/defects"
+            element={
+              <Layout>
+                <DefectsPage />
+              </Layout>
+            }
+          />
+          <Route
+            path="/assets"
+            element={
+              <Layout>
+                <AssetsPage />
+              </Layout>
+            }
+          />
+          <Route
+            path="/exports"
+            element={
+              <Layout>
+                <ExportsPage />
+              </Layout>
+            }
+          />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+        <AuthModal />
       </BrowserRouter>
     </AuthProvider>
   );

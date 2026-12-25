@@ -15,15 +15,16 @@ import {
   Wifi,
   WifiOff,
   RefreshCw,
+  Camera,
 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { roleLabel } from '../lib/format';
 import { flushTelemetryQueue, getQueuedChunks } from '../lib/offlineQueue';
-import { AuthModal } from './AuthModal';
 
 const NAV_ITEMS = [
-  { to: '/', label: 'Overview', icon: LayoutDashboard },
-  { to: '/surveys/new', label: 'Survey Studio', icon: Video },
+  { to: '/', label: 'Start Scan', icon: Camera },
+  { to: '/overview', label: 'Overview', icon: LayoutDashboard },
+  { to: '/surveys/new', label: 'Corridor Studio', icon: Video },
   { to: '/map', label: 'Corridor Map', icon: MapIcon },
   { to: '/inventory', label: 'Road Inventory', icon: TableProperties },
   { to: '/defects', label: 'Defects Ledger', icon: AlertOctagon },
@@ -259,10 +260,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
             <button
               type="button"
-              onClick={() => navigate('/surveys/new')}
+              onClick={() => navigate('/scan')}
               className="rounded-md bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0"
             >
-              New Survey
+              Start Scan
             </button>
           </div>
         </header>
@@ -271,8 +272,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
           {children}
         </main>
       </div>
-
-      <AuthModal />
     </div>
   );
 }

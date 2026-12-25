@@ -294,6 +294,215 @@ export async function analyzeRoadFrameWithGemini(
   };
 }
 
+export type ScreenRoadType = 'highway' | 'tar_road' | 'mud_road' | 'off_road' | 'not_road';
+
+export interface ScreenedDefect {
+  defect_type: DefectType;
+  subtype: string;
+  severity: Severity;
+  confidence: number;
+  bbox: BBox;
+  notes: string;
+}
+
+export interface RoadScreenResult {
+  is_road: boolean;
+  road_type: ScreenRoadType;
+  confidence: number;
+  scene_description: string;
+  estimated_width_m: number;
+  defects: ScreenedDefect[];
+  model: string;
+}
+
+const VALID_ROAD_TYPES: ScreenRoadType[] = [
+  'highway',
+  'tar_road',
+  'mud_road',
+  'off_road',
+  'not_road',
+];
+
+/**
+ * Fast, strict real-time Road vs Non-Road gate + defect screener for live camera/video.
+ * Fails closed: any indoor room, floor, wall, ceiling, furniture, sky, screen, person,
+ * or non-road scene returns is_road=false, road_type='not_road', and defects=[].
+ */
+export async function screenRoadFrameWithGemini(
+  imageBase64: string,
+  mimeType: string,
+  calibration: CalibrationConfig
+): Promise<RoadScreenResult> {
+  const ai = getGeminiClient();
+
+  const schema = {
+    type: 'object',
+    properties: {
+      is_road: {
+        type: 'boolean',
+        description:
+          'TRUE only if the camera clearly shows an outdoor drivable road/street/highway/mud track/off-road path. FALSE for any indoor scene (house, room, floor, tiles, wall, ceiling, hallway, stairs, furniture, desk, laptop, bed, kitchen, bathroom), close-up person/hand, sky, trees only, dark/blurry frame, or photo of a screen.',
+      },
+      road_type: {
+        type: 'string',
+        enum: ['highway', 'tar_road', 'mud_road', 'off_road', 'not_road'],
+      },
+      confidence: {
+        type: 'number',
+        description: 'Confidence score from 0.0 to 1.0 for the road vs non-road classification.',
+      },
+      scene_description: {
+        type: 'string',
+        description:
+          'Very short 3 to 9 word plain-English description of what is visible (e.g., "Indoor room with tiled floor and wall" or "Two-lane rural tar road").',
+      },
+      estimated_width_m: {
+        type: 'number',
+        description:
+          'Estimated drivable carriageway width in meters (0 if is_road is false; typically 2.5 to 14.0 when is_road is true).',
+      },
+      defects: {
+        type: 'array',
+        description:
+          'MUST be empty [] if is_road is false. When is_road is true, list ONLY unmistakable, clearly visible road surface defects (confidence >= 0.72). Do NOT report shadows, tree shade, lane markings, sunlight glare, speed breakers, manhole covers, or normal gravel texture as defects.',
+        items: {
+          type: 'object',
+          properties: {
+            defect_type: {
+              type: 'string',
+              enum: ['pothole', 'crack', 'edge_failure', 'waterlogging', 'other_damage'],
+            },
+            subtype: { type: 'string' },
+            severity: {
+              type: 'string',
+              enum: ['low', 'moderate', 'high', 'critical'],
+            },
+            confidence: { type: 'number' },
+            bbox: {
+              type: 'object',
+              properties: {
+                x: { type: 'number' },
+                y: { type: 'number' },
+                w: { type: 'number' },
+                h: { type: 'number' },
+              },
+              required: ['x', 'y', 'w', 'h'],
+            },
+            notes: { type: 'string' },
+          },
+          required: ['defect_type', 'subtype', 'severity', 'confidence', 'bbox', 'notes'],
+        },
+      },
+    },
+    required: ['is_road', 'road_type', 'confidence', 'scene_description', 'estimated_width_m', 'defects'],
+  };
+
+  const interaction = await ai.interactions.create({
+    model: 'gemini-helium',
+    system_instruction:
+      'You are a strict, conservative road-verification and defect screening AI. Step 1: Decide if the image genuinely shows an OUTDOOR DRIVABLE ROAD (highway, tar/asphalt road, mud/laterite road, or off-road dirt track). If it shows a house interior, room, floor, tiles, wall, ceiling, furniture, corridor, stairs, bed, kitchen, desk, monitor, person, hand, dark/blurry scene, or anything that is NOT an outdoor road, you MUST set is_road=false, road_type="not_road", estimated_width_m=0, and defects=[]. Step 2: Only if is_road=true, classify the road type, estimate carriageway width in meters, and report ONLY unmistakable road defects with confidence >= 0.72. Never guess shadows as potholes or sunlight/bright areas as waterlogging. If the road is smooth and intact, return defects=[].',
+    input: [
+      {
+        type: 'image',
+        mime_type: mimeType || 'image/jpeg',
+        data: imageBase64,
+      },
+      {
+        type: 'text',
+        text: `Verify whether this frame shows an outdoor road or NOT a road. If it is a road, classify it (highway, tar_road, mud_road, off_road), estimate width in meters (ref height=${calibration.camera_height_m}m, ref lane=${calibration.lane_ref_m}m), and list only unmistakable defects. If it is indoors or not a road, return is_road=false and defects=[].`,
+      },
+    ],
+    store: false,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema,
+    },
+  });
+
+  const text = interaction.output_text?.trim();
+  if (!text) {
+    const err = new Error('Road screening returned an empty response.') as Error & { status?: number };
+    err.status = 502;
+    throw err;
+  }
+
+  let parsed: {
+    is_road?: boolean;
+    road_type?: string;
+    confidence?: number;
+    scene_description?: string;
+    estimated_width_m?: number;
+    defects?: Array<{
+      defect_type?: string;
+      subtype?: string;
+      severity?: string;
+      confidence?: number;
+      bbox?: Partial<BBox>;
+      notes?: string;
+    }>;
+  };
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    const err = new Error('Road screening returned invalid JSON.') as Error & { status?: number };
+    err.status = 502;
+    throw err;
+  }
+
+  const rawRoadType = VALID_ROAD_TYPES.includes(parsed.road_type as ScreenRoadType)
+    ? (parsed.road_type as ScreenRoadType)
+    : 'not_road';
+  const isRoad = parsed.is_road === true && rawRoadType !== 'not_road';
+
+  if (!isRoad) {
+    return {
+      is_road: false,
+      road_type: 'not_road',
+      confidence: clamp01(parsed.confidence, 0.9),
+      scene_description: (parsed.scene_description || 'No outdoor road surface visible in frame.').slice(0, 120),
+      estimated_width_m: 0,
+      defects: [],
+      model: 'gemini-helium',
+    };
+  }
+
+  const defects: ScreenedDefect[] = (parsed.defects ?? [])
+    .filter((raw) => typeof raw.confidence === 'number' && raw.confidence >= 0.72)
+    .slice(0, 5)
+    .map((raw) => {
+      const defectType: DefectType = VALID_DEFECT_TYPES.includes(raw.defect_type as DefectType)
+        ? (raw.defect_type as DefectType)
+        : 'other_damage';
+      const severity: Severity = VALID_SEVERITIES.includes(raw.severity as Severity)
+        ? (raw.severity as Severity)
+        : 'moderate';
+      return {
+        defect_type: defectType,
+        subtype: (raw.subtype || 'surface').slice(0, 48),
+        severity,
+        confidence: clamp01(raw.confidence, 0.78),
+        bbox: normalizeBBox(raw.bbox),
+        notes: (raw.notes || '').slice(0, 180),
+      };
+    });
+
+  const estWidth =
+    typeof parsed.estimated_width_m === 'number' && Number.isFinite(parsed.estimated_width_m)
+      ? Number(Math.max(2.2, Math.min(14.0, parsed.estimated_width_m)).toFixed(2))
+      : Number(calibration.lane_ref_m.toFixed(2));
+
+  return {
+    is_road: true,
+    road_type: rawRoadType,
+    confidence: clamp01(parsed.confidence, 0.85),
+    scene_description: (parsed.scene_description || 'Outdoor road verified.').slice(0, 120),
+    estimated_width_m: estWidth,
+    defects,
+    model: 'gemini-helium',
+  };
+}
+
 /**
  * Explicit Calibrated Demo Mode analyzer — ONLY invoked when the user explicitly
  * selects demo mode (never used silently to mask missing API keys or failures).

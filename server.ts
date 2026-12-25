@@ -32,6 +32,7 @@ import {
   analyzeRoadFrameWithGemini,
   isGeminiConfigured,
   runCalibratedDemoAnalysis,
+  screenRoadFrameWithGemini,
 } from './server/gemini.ts';
 import {
   accelToIri,
@@ -112,6 +113,61 @@ app.get('/api/health', (_req, res) => {
 
 app.get('/api/summary', (_req, res) => {
   res.json(getDashboardSummary(isGeminiConfigured()));
+});
+
+// ---------------- Real-Time AI Road Screening Gate ----------------
+
+const screenHitsByIp = new Map<string, number[]>();
+const screenFrameSchema = z.object({
+  frame_base64: z.string().min(64).max(2_500_000),
+  mime_type: z.enum(['image/jpeg', 'image/png', 'image/webp']).default('image/jpeg'),
+  camera_height_m: z.number().min(0.4).max(3.5).default(1.25),
+  lane_ref_m: z.number().min(2.0).max(12.0).default(3.75),
+});
+
+app.post('/api/vision/screen', async (req, res) => {
+  if (!isGeminiConfigured()) {
+    res.status(503).json({
+      error: 'GEMINI_API_KEY is not configured. AI road verification is unavailable.',
+    });
+    return;
+  }
+
+  // Per-IP sliding-window rate limit (max 40 frames / minute)
+  const ip = req.ip || 'local';
+  const now = Date.now();
+  const recent = (screenHitsByIp.get(ip) ?? []).filter((t) => now - t < 60_000);
+  if (recent.length >= 40) {
+    res.status(429).json({ error: 'Screening rate limit reached. Slow down frame checks.' });
+    return;
+  }
+  recent.push(now);
+  screenHitsByIp.set(ip, recent);
+
+  const parsed = screenFrameSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid frame payload for road verification.' });
+    return;
+  }
+
+  let base64Data = parsed.data.frame_base64.trim();
+  const dataUrlPrefix = /^data:image\/(jpeg|png|webp);base64,/i;
+  if (dataUrlPrefix.test(base64Data)) {
+    base64Data = base64Data.replace(dataUrlPrefix, '');
+  }
+
+  try {
+    const result = await screenRoadFrameWithGemini(base64Data, parsed.data.mime_type, {
+      camera_height_m: parsed.data.camera_height_m,
+      lane_ref_m: parsed.data.lane_ref_m,
+    });
+    res.json(result);
+  } catch (err) {
+    const status = (err as { status?: number })?.status || 502;
+    res.status(status).json({
+      error: err instanceof Error ? err.message : 'Unable to verify road frame right now.',
+    });
+  }
 });
 
 // ---------------- Auth ----------------
