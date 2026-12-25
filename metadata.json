@@ -1,0 +1,6 @@
+{
+  "name": "MotoSurvey DRDA",
+  "description": "Smartphone-based AI rural road survey, carriageway width profiling, defect detection, roadside asset mapping, and GIS export platform for DRDA Kanniyakumari.",
+  "requestFramePermissions": ["geolocation", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
